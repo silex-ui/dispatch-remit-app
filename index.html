@@ -824,7 +824,7 @@ const ui={pend:false,ongo:false,cash:false,bills:false,alarm:null,modal:null,sho
   report:{from:today(),to:today()},
   bad:{date:today(),amount:'',reason:'',err:''},
   rmop:{id:null,note:'',kind:'bad'},helpOpen:{},
-  pay:{dateScope:'all',from:'',to:'',rider:'all',q:'',notesQ:'',statusSel:{},dupOnly:false},selPay:{},
+  pay:{dateScope:'all',from:'',to:'',rider:'all',q:'',notesQ:'',statusSel:{},dupOnly:false,balOnly:false},selPay:{},
   fundF:{date:today(),amt:'',note:'',err:'',mode:'add'},dedF:{date:today(),amt:'',err:''},tipF:{date:today(),amt:'',note:'',err:''},
   flagF:{block:{customer:'',reason:''},riderBlock:{customer:'',rider:'',reason:''},itemBan:{rider:'',item:'',note:''},note:{rider:'',note:''}},
   diag:null};
@@ -1555,7 +1555,8 @@ function payList(){
     (!q||t.customer.toLowerCase().includes(q))&&
     (!nq||(t.notes||'').toLowerCase().includes(nq))&&
     (!anyStatus||f.statusSel[t.status])&&
-    (!f.dupOnly||dupPending(t))
+    (!f.dupOnly||dupPending(t))&&
+    (!f.balOnly||(t.status!=='disreg'&&balanceOf(t)>0))
   ).sort((a,b)=>b.date.localeCompare(a.date)||(f.dupOnly?dupKey(a).localeCompare(dupKey(b)):0)||b.ts-a.ts);
 }
 function vPaymentStatus(){
@@ -1575,7 +1576,7 @@ function vPaymentStatus(){
     <td>${t.mop!=='cash'&&t.account?acctLabel(t.account):'&mdash;'}</td>
     <td class="notes-cell">${rmopBadge(t)}${t.notes?esc(t.notes):(t.rmop&&t.rmop.state!=='ok'?'':'<span class="empty-inline">&mdash;</span>')}</td>
     <td><span class="chip ${t.status}">${STATUS_LABEL[t.status]}</span></td>
-    <td><button class="link" data-a="editPay" data-id="${t.id}">Update</button></td>
+    <td><button class="link" data-a="editPay" data-id="${t.id}">Update</button>${me.role==='owner'?` <button class="link" data-a="renameTx" data-id="${t.id}">Edit name</button>`:''}</td>
   </tr>`};
   return `<section class="card"><h2>Payment status</h2><p class="hint">Every customer booking in one list — update payment details, add follow-up notes, or export a list to send for collection.</p>
   <div class="grid2">
@@ -1588,7 +1589,7 @@ function vPaymentStatus(){
    <label class="f">To<input type="date" data-b="pay.to" data-rr="1" value="${f.to}"></label>`:''}
   </div>
   <div class="f" style="margin-top:4px"><span>Status</span>
-   <div class="statusfilter">${Object.keys(STATUS_LABEL).map(k=>`<label class="ck"><input type="checkbox" class="bigchk" data-a="togPayStatus" data-k="${k}" ${f.statusSel[k]?'checked':''}> ${STATUS_LABEL[k]}</label>`).join('')}<label class="ck"><input type="checkbox" class="bigchk" data-a="togDupOnly" ${f.dupOnly?'checked':''}> <span class="dup" style="cursor:inherit">Double entries (${S.transactions.filter(dupPending).length})</span></label></div>
+   <div class="statusfilter">${Object.keys(STATUS_LABEL).map(k=>`<label class="ck"><input type="checkbox" class="bigchk" data-a="togPayStatus" data-k="${k}" ${f.statusSel[k]?'checked':''}> ${STATUS_LABEL[k]}</label>`).join('')}<label class="ck"><input type="checkbox" class="bigchk" data-a="togDupOnly" ${f.dupOnly?'checked':''}> <span class="dup" style="cursor:inherit">Double entries (${S.transactions.filter(dupPending).length})</span></label><label class="ck"><input type="checkbox" class="bigchk" data-a="togBalOnly" ${f.balOnly?'checked':''}> With balance (${S.transactions.filter(t=>t.status!=='disreg'&&balanceOf(t)>0).length})</label></div>
   </div>
   <div class="tools" style="margin-top:10px">
    <button class="btn green" data-a="addPayNew">+ Add record</button>
@@ -1972,6 +1973,12 @@ function vModal(){
     body=`<h3>${titles[m.kind]||'Edit entry'}</h3>${fields}
     <p class="err" id="mErr" role="alert"></p>
     <div class="mbtns"><button class="btn ghost" data-a="mclose">Cancel</button><button class="btn orange" data-a="saveFlag">Save</button></div>`;
+  }else if(m.type==='renameTx'){
+    body=`<h3>Correct the customer name</h3>
+    <p class="hint">Only the name changes — amounts, payment details and dates stay exactly as they are.</p>
+    <label class="f">Customer name<input data-b="m.customer" value="${esc(m.customer)}" autocomplete="off"></label>
+    <p class="err" id="mErr" role="alert"></p>
+    <div class="mbtns"><button class="btn ghost" data-a="mclose">Cancel</button><button class="btn orange" data-a="saveRename" data-id="${m.id}">Save</button></div>`;
   }else if(m.type==='csv'){
     body=`<h3>Copy the CSV</h3><p class="hint">Saving files isn't available in this view. Copy this text into a file that ends in .csv.</p><textarea rows="10" readonly onfocus="this.select()">${esc(m.text)}</textarea><div class="mbtns"><button class="btn" data-a="mclose">Close</button></div>`;
   }else if(m.type==='riderLink'){
@@ -2322,6 +2329,12 @@ function act(a,el,ev){
   case 'delSelTxYes':S.transactions=S.transactions.filter(t=>!ui.selTx[t.id]);ui.selTx={};persist();closeModal();toast('Selected transactions deleted');break;
 
   /* payment status */
+  case 'renameTx':{if(me.role!=='owner')return;const t=S.transactions.find(x=>x.id===id);if(!t)return;ui.modal={type:'renameTx',id,customer:t.customer};break;}
+  case 'saveRename':{if(me.role!=='owner')return;const m=ui.modal,t=S.transactions.find(x=>x.id===id);if(!t){closeModal();return}
+    const name=(m.customer||'').trim().replace(/\s+/g,' ');if(!name){$('#mErr').textContent='Enter the customer name.';return}
+    if(name!==t.customer){t.customer=name;t.editedAt=Date.now();persist()}
+    closeModal();toast('Customer name updated');break;}
+  case 'togBalOnly':ui.pay.balOnly=!ui.pay.balOnly;break;
   case 'togDupOnly':ui.pay.dupOnly=!ui.pay.dupOnly;break;
   case 'togPayStatus':ui.pay.statusSel[k]=!ui.pay.statusSel[k];break;
   case 'addPayNew':ui.modal={type:'addPay',date:today(),amount:'',customer:'',rider:'',riderManual:false,
