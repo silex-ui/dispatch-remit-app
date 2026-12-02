@@ -995,6 +995,13 @@ function rmopBadge(t){
   if(r.state==='changed')return `<div class="hint" style="margin:4px 0 0;color:var(--red);font-weight:600">&#9888; Rider changed MOP: ${esc(r.from)} &rarr; ${esc(r.to)}${r.note?' — '+esc(r.note):''}</div>`;
   return '';
 }
+/* Cash/split can't be set on a transaction once its day is posted (any role), and
+   admins can't set it once the date has passed — keeps posted remit history identical
+   to what the rider was sent. Owner may correct an admin's wrong entry while unposted. */
+const noCashEdit=t=>dayPosted(t.rider,t.date)||(me.role!=='owner'&&t.date<today());
+const cashEditMsg=t=>dayPosted(t.rider,t.date)
+  ?"This day is already posted, so the payment can't be changed to Cash or Split (the posted remit must stay as sent to the rider). Unpost the day first if it truly needs correcting."
+  :'The date has passed, so only the Owner can change this payment to Cash or Split. Online / bank / GCash changes are still allowed.';
 const txLocked=t=>dayPosted(t.rider,t.date)&&t.remitted===true;
 /* Days posted before the app recorded WHEN have no timestamp; treat them as
    posted at the end of their own date so the 5-day window still has a
@@ -1274,8 +1281,9 @@ function payFields(prefix,c,total){
    <option value="gcash4711" ${c.mop==='gcash4711'?'selected':''}>GCash *4711</option>
    <option value="bpi4571" ${c.mop==='bpi4571'?'selected':''}>BPI *4571</option>
    <option value="bdo6353" ${c.mop==='bdo6353'?'selected':''}>BDO *6353</option>
-   <option value="cash" ${c.mop==='cash'?'selected':''}>Cash</option>
-   <option value="split" ${c.mop==='split'?'selected':''}>Split — cash + online</option></select></label>
+   <option value="cash" ${c.mop==='cash'?'selected':''} ${c._noCash&&c.mop!=='cash'?'disabled':''}>Cash</option>
+   <option value="split" ${c.mop==='split'?'selected':''} ${c._noCash&&c.mop!=='split'?'disabled':''}>Split — cash + online</option></select></label>
+  ${c._noCash?'<p class="hint">Cash / Split can\'t be chosen here: the date has passed or the day is posted.</p>':''}
   ${c.mop==='split'?`<label class="f">Received to account<select data-b="${prefix}.account"><option value="" ${!c.account?'selected':''}>Select account</option><option value="gcash3086" ${c.account==='gcash3086'?'selected':''}>GCash *3086</option><option value="gcash4711" ${c.account==='gcash4711'?'selected':''}>GCash *4711</option><option value="bpi4571" ${c.account==='bpi4571'?'selected':''}>BPI *4571</option><option value="bdo6353" ${c.account==='bdo6353'?'selected':''}>BDO *6353</option></select></label>`:'<div></div>'}</div>
   ${c.mop==='split'?`<div class="grid2"><label class="f">Cash amount received<input type="number" inputmode="decimal" min="0" step="any" data-b="${prefix}.splitCash" value="${esc(c.splitCash)}"></label>
   <label class="f">Online amount received<input type="number" inputmode="decimal" min="0" step="any" data-b="${prefix}.splitOnline" value="${esc(c.splitOnline)}"></label></div>
@@ -2288,11 +2296,12 @@ function act(a,el,ev){
   /* history: edit payment */
   case 'editPay':{const t=S.transactions.find(x=>x.id===id);if(!t)return;
     ui.modal={type:'pay',id,mop:t.mop,account:t.account||'',received:String(t.received||0),
-      splitCash:String(t.splitCash||0),splitOnline:String(t.splitOnline||0),status:t.status,notes:t.notes||''};break;}
+      splitCash:String(t.splitCash||0),splitOnline:String(t.splitOnline||0),status:t.status,notes:t.notes||'',_noCash:noCashEdit(t)};break;}
   case 'saveEditPay':{const t=S.transactions.find(x=>x.id===id);if(!t)return;
     const m=ui.modal,recv=receivedOf(m),excess=Math.max(0,recv-t.r.total);
     if(m.mop==='split'&&m.status!=='nyp'&&!m.account){$('#mErr').textContent='Choose which account received the online portion before saving.';return}
     if(m.mop!=='cash'&&m.status==='verified'&&t.status!=='verified'&&me.role!=='owner'){$('#mErr').textContent='Only the Owner can mark an online payment as Verified.';return}
+    if((m.mop==='cash'||m.mop==='split')&&noCashEdit(t)&&(m.mop!==t.mop||recv!==(t.received||0)||(num(m.splitCash)||0)!==(t.splitCash||0)||(num(m.splitOnline)||0)!==(t.splitOnline||0))){$('#mErr').textContent=cashEditMsg(t);return}
     const status=m.mop==='cash'?'verified':m.status;
     const fields={mop:m.mop,account:(m.mop!=='split'||status==='nyp')?'':m.account,received:recv,splitCash:num(m.splitCash)||0,splitOnline:num(m.splitOnline)||0,status,notes:(m.notes||'').trim()};
     if(excess>0){ui.modal={type:'overpay',excess,yes:'overpayYesEdit',no:'overpayNoEdit',_id:id,_fields:fields,_orig:m};break}
