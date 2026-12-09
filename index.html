@@ -847,7 +847,7 @@ function compute(c){
   const r={pabili,service,cashType:c.cash.type,cashAmt,cashCharge:cashAmt>0||cashCharge>0?cashCharge:0,cashMode:c.cash.mode,cashVal:num(c.cash.val),
     bills,billPct,billCharge,fee:num(c.fee),disc:num(c.disc),hop:num(c.hop),wait:num(c.wait),other:num(c.other),otherNote:c.otherNote.trim(),
     pabiliList:c.pabili.slice(),billList:c.bills.slice()};
-  r.goods=pabili+bills+(r.cashType==='in'?cashAmt:0);
+  r.goods=pabili+bills+cashAmt;
   r.fees=service+r.cashCharge+billCharge+r.fee+r.hop+r.wait;
   r.total=Math.max(0,r.goods+r.fees-r.disc-r.other);
   return r;
@@ -1248,7 +1248,7 @@ function vSummary(){
   let rows='';
   if(r.pabili)rows+=L('Pabili total',r.pabili);
   if(r.service)rows+=L('Service charge (10%)',r.service);
-  if(r.cashAmt)rows+=L(r.cashType==='in'?'Cash in amount':'Cash out amount',r.cashAmt,false,r.cashType==='out'?'Handed to customer, not added to the total':'');
+  if(r.cashAmt)rows+=L(r.cashType==='in'?'Cash in amount':'Cash out amount',r.cashAmt,false,r.cashType==='out'?'Handed to customer, included in the total':'');
   if(r.cashCharge)rows+=L('Cash '+(r.cashType==='in'?'in':'out')+' charge',r.cashCharge,false,r.cashMode==='pct'?r.cashVal+'% of '+peso(r.cashAmt):'Manual');
   if(r.bills)rows+=L('Bills total',r.bills);
   if(r.billCharge)rows+=L('Bill charges ('+r.billPct+'%)',r.billCharge);
