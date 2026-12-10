@@ -885,7 +885,9 @@ const earn=t=>dfSplit(t.r.fee).rider+netOther(t)*0.6+(t.tip||0);
 const mgmtEarn=t=>dfSplit(t.r.fee).mgmt-(t.r.disc||0)+netOther(t)*0.4;
 /* What the rider is owed in total: their service earning, plus a refund for any pabili/bills
    they fronted out of pocket, minus whatever cash they're already holding from the customer. */
-const netOwed=t=>(earn(t)+t.r.pabili+t.r.bills)-cashHeld(t);
+/* Cash in/out money the rider fronted is reimbursed like pabili. Days already posted keep the
+   figures they were posted with, so the amount is only added to transactions not yet locked by a post. */
+const netOwed=t=>(earn(t)+t.r.pabili+t.r.bills+(txLocked(t)?0:(t.r.cashAmt||0)))-cashHeld(t);
 const due=t=>effectiveConfirmed(t)&&netOwed(t)<0?-netOwed(t):0;
 const refundToRider=t=>effectiveConfirmed(t)&&netOwed(t)>0?netOwed(t):0;
 const balanceOf=t=>Math.max(0,t.r.total-(t.received||0));
