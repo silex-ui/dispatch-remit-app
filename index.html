@@ -373,6 +373,9 @@ function formPost(url,fields){
       setTimeout(()=>{if(form.parentNode)form.parentNode.removeChild(form);if(iframe.parentNode)iframe.parentNode.removeChild(iframe)},0);
     }
     window.addEventListener('message',onMsg);
+    /* If the reply page loads but never posts a result back (Google's reply page can error out even
+       though the save itself went through), give up quickly instead of waiting the full timeout. */
+    iframe.addEventListener('load',()=>{setTimeout(()=>{if(done)return;done=true;cleanup();reject(new Error('no_reply'))},4000)});
     form.submit();
   });
 }
@@ -577,7 +580,23 @@ async function doPush(){
       sync.status='online';sync.msg='';sync.lastOkAt=Date.now();
       pushAgain=true; // re-send so our preserved edits land under the new version
     }else{sync.status='offline';sync.msg=j.message||j.error||'Save failed — retrying in background';scheduleRetryPush()}
-  }catch(e){sync.status='offline';sync.msg='No connection — saved on this device, retrying in background ['+(e&&e.message)+']';scheduleRetryPush()}
+  }catch(e){
+    /* No reply doesn't mean the save failed — the sheet may well have taken it. Ask the sheet directly
+       (reads work independently of the reply page), merge, and carry on from what it really holds. */
+    let recovered=false;
+    try{
+      const g=await jsonpGet(API_URL+'?key='+encodeURIComponent(API_KEY));
+      if(g&&g.ok){
+        const remote=normalize(g.data);const before=S;
+        S=normalize(mergeState(lastSynced,S,remote));
+        dataChanged=!deepEq(before,S);
+        sVer=g.version;lastSynced=clone(remote);saveSyncedLocal(lastSynced);saveLocal();
+        sync.status='online';sync.msg='';sync.lastOkAt=Date.now();pushFails=0;recovered=true;
+        if(!deepEq(S,remote))scheduleRetryPush(); // something of ours really isn't on the sheet yet — retry with backoff
+      }
+    }catch(e2){}
+    if(!recovered){sync.status='offline';sync.msg='No connection — saved on this device, retrying in background ['+(e&&e.message)+']';scheduleRetryPush()}
+  }
   pushing=false;
   if(pushAgain){pushAgain=false;if(dataChanged)renderBg();doPush();return}
   if(dataChanged)renderBg();else paintStatus();

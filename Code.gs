@@ -160,7 +160,8 @@ function postMessageOut_(reqId, obj) {
   const html = '<!doctype html><html><body><script>' +
     'parent.postMessage(' + payload + ', "*");' +
     '</script></body></html>';
-  return HtmlService.createHtmlOutput(html);
+  return HtmlService.createHtmlOutput(html)
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL);
 }
 
 function doGet(e) {
