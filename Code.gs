@@ -99,6 +99,14 @@ function writeChunks_(sh, version, jsonStr, writer, updatedAt) {
   if (chunks.length === 0) chunks.push('');
   // Clear out any leftover chunk cells from a previous, longer write so old
   // data never lingers past the end of the new (possibly shorter) one.
+  // A new Google Sheet only has 26 columns. The chunks start in column E, so
+  // once the data needs more than 22 chunks (about 880,000 characters) the
+  // write threw "coordinates outside the dimensions of the sheet" and EVERY
+  // save failed from then on. Add columns whenever more are needed.
+  const neededCols = 4 + chunks.length;
+  if (sh.getMaxColumns() < neededCols) {
+    sh.insertColumnsAfter(sh.getMaxColumns(), neededCols - sh.getMaxColumns() + 10);
+  }
   const prevCount = Number(sh.getRange(2, 4).getValue()) || 0;
   const clearCount = Math.max(prevCount, chunks.length);
   if (clearCount > 0) sh.getRange(2, 5, 1, clearCount).clearContent();
