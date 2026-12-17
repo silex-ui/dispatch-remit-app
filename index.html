@@ -363,7 +363,7 @@ function formPost(url,fields){
     Object.keys(all).forEach(k=>{const inp=document.createElement('input');inp.type='hidden';inp.name=k;inp.value=all[k];form.appendChild(inp)});
     document.body.appendChild(form);
     let done=false;
-    const timer=setTimeout(()=>{if(done)return;done=true;cleanup();reject(new Error('timeout'))},25000);
+    const timer=setTimeout(()=>{if(done)return;done=true;cleanup();reject(new Error('timeout'))},45000);
     function onMsg(ev){
       if(!ev.data||typeof ev.data!=='object'||ev.data.reqId!==reqId)return;
       if(done)return;done=true;cleanup();resolve(ev.data);
@@ -777,7 +777,7 @@ async function pollOnce(){
   if(pendingRender&&!userBusy())render({keep:true});
   if(Date.now()<pollBackoffUntil)return;
   try{
-    const j=await jsonpGet(API_URL+'?key='+encodeURIComponent(API_KEY));
+    const j=await jsonpGet(API_URL+'?key='+encodeURIComponent(API_KEY)+(sVer>0?'&since='+sVer:''));
     if(j.ok){
       pollFails=0;pollBackoffUntil=0;
       sync.status='online';sync.msg='';sync.lastOkAt=Date.now();

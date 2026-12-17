@@ -162,17 +162,40 @@ function doGet(e) {
     const err = { ok: false, error: 'unauthorized' };
     return callback ? jsonpOut_(callback, err) : jsonOut_(err);
   }
+  /* Cheap "has anything changed?" check, with NO lock and without reading the
+   * data cells: the app's background poll sends its current version as `since`.
+   * If the sheet is still at that version there is nothing to send back. This
+   * keeps the many devices that poll every few seconds from queueing up behind
+   * each other (and behind real saves) on the script lock as the data grows.
+   * A reader that races a write simply sees the old or the new version number;
+   * if it differs from `since`, it falls through to the normal locked read. */
+  const since = e.parameter && e.parameter.since;
+  if (since !== undefined && since !== '') {
+    try {
+      const cur = Number(getSheet_().getRange(2, 1).getValue());
+      if (Number(since) === cur) {
+        const same = { ok: true, unchanged: true, version: cur };
+        return callback ? jsonpOut_(callback, same) : jsonOut_(same);
+      }
+    } catch (err) { /* fall through to the full read below */ }
+  }
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  let locked = false;
   try {
+    // waitLock throws if the lock can't be had in time. It used to sit OUTSIDE
+    // the try, so the exception escaped with no response at all and the app
+    // just sat until its own timeout and showed "Offline". Now it answers.
+    lock.waitLock(15000);
+    locked = true;
     const { version, data, updatedAt, writer } = readState_();
     const out = { ok: true, version, data, updatedAt, writer };
     return callback ? jsonpOut_(callback, out) : jsonOut_(out);
   } catch (err) {
-    const out = { ok: false, error: 'server_error', message: String(err && err.message || err) };
+    const msg = String(err && err.message || err);
+    const out = { ok: false, error: locked ? 'server_error' : 'server_busy', message: locked ? msg : 'The shared sheet is busy — retrying shortly.' };
     return callback ? jsonpOut_(callback, out) : jsonOut_(out);
   } finally {
-    lock.releaseLock();
+    if (locked) lock.releaseLock();
   }
 }
 
@@ -221,8 +244,13 @@ function doPost(e) {
     return respond({ ok: false, error: 'stale_client', message: 'This device is running an outdated copy of the app and was blocked from saving. Please fully close and reopen it to get the latest version.' });
   }
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  let locked = false;
   try {
+    // Inside the try on purpose: if another device holds the lock past 15s this
+    // must ANSWER (so the app shows a reason and retries) instead of throwing
+    // with no response and leaving the app hanging until its own timeout.
+    lock.waitLock(15000);
+    locked = true;
     const current = readState_();
     if (Number(body.expectedVersion) !== Number(current.version)) {
       Logger.log('doPost REJECT conflict: client expected %s, sheet is at %s', body.expectedVersion, current.version);
@@ -237,8 +265,9 @@ function doPost(e) {
     // exception used to mean the client's save request just hung until its
     // own timeout, with no clue anywhere about what actually happened.
     Logger.log('doPost ERROR %s', String(err && err.message || err));
+    if (!locked) return respond({ ok: false, error: 'server_busy', message: 'The shared sheet is busy — your save is kept on this device and will retry shortly.' });
     return respond({ ok: false, error: 'server_error', message: String(err && err.message || err) });
   } finally {
-    lock.releaseLock();
+    if (locked) lock.releaseLock();
   }
 }
