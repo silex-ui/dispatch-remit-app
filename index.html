@@ -1141,7 +1141,10 @@ function vDash(){
   if(me.role==='owner')items.push(['report','Earnings report','Management & rider earnings and bookings by date']);
   if(me.role==='owner'||me.role==='admin')items.push(['flags','Flags & Notes','Blocked customers, rider restrictions and reminders']);
   if(me.role==='owner')items.push(['settings','Settings','PINs, riders and rider share']);
-  return `<nav class="dash" aria-label="Main menu">${items.map(i=>`<button class="dbtn" data-a="nav" data-v="${i[0]}"><strong>${i[1]}</strong>${arrow}<span>${i[2]}</span></button>`).join('')}</nav>`;
+  const backup=(me.role==='owner'||me.role==='admin')?`<section class="card" style="margin-top:12px"><h3>Backup</h3>
+  <p class="hint">Save a copy of everything on <strong>this device</strong> as a file, e.g. before fixing a sync problem.${me.role==='owner'?' Restore only <em>adds</em> records that are missing here &mdash; nothing already on this device is deleted or changed.':''}</p>
+  <div class="tools"><button class="btn blue" data-a="dlBackup">Download backup</button>${me.role==='owner'?'<label class="btn ghost" style="cursor:pointer">Restore from backup file<input type="file" accept=".json,application/json" id="bkFile" style="display:none"></label>':''}</div></section>`:'';
+  return `<nav class="dash" aria-label="Main menu">${items.map(i=>`<button class="dbtn" data-a="nav" data-v="${i[0]}"><strong>${i[1]}</strong>${arrow}<span>${i[2]}</span></button>`).join('')}</nav>${backup}`;
 }
 
 function vFlagsBanner(){
@@ -2464,6 +2467,11 @@ function act(a,el,ev){
     S.riderDays[key]=nr;
     persist();closeModal();toast('Day unposted — its transactions are back in Bookings history for editing');break;}
   case 'syncNow':lastInteract=0;manualSync();return;
+  case 'dlBackup':{if(me.role!=='owner'&&me.role!=='admin')return;
+    const name='dispatch-remit-backup-'+today()+'-'+DEVICE_TAG+'.json';
+    const blob=new Blob([JSON.stringify(S)],{type:'application/json'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1000);toast('Backup downloaded');return;}
   case 'checkLive':if(me.role!=='owner')return;checkLiveData();return;
   case 'forceSyncAsk':if(me.role!=='owner')return;ui.modal={type:'forceSync'};break;
   case 'doForceSync':if(me.role!=='owner')return;closeModal();forcePushLocal();return;
@@ -2561,6 +2569,26 @@ document.addEventListener('click',e=>{
   const el=e.target.closest('[data-a]');if(!el)return;
   act(el.dataset.a,el,e);
 });
+/* Restore only ADDS: records in the backup that this device doesn't have are brought in; nothing
+   already here is deleted. Same union-by-id merge the sync uses, with no baseline. */
+function restoreBackup(el){
+  if(me.role!=='owner')return;
+  const f=el.files&&el.files[0];if(!f)return;
+  const rd=new FileReader();
+  rd.onload=()=>{
+    try{
+      const b=JSON.parse(rd.result);
+      if(!b||typeof b!=='object'||!Array.isArray(b.transactions))throw new Error('not a backup file');
+      const before=countState(S);
+      S=normalize(mergeState({},S,normalize(b)));
+      persist();render();
+      const after=countState(S);
+      toast('Restored — bookings '+before.bookings+'→'+after.bookings+', payments '+before.transactions+'→'+after.transactions);
+    }catch(err){toast('That file is not a valid backup.')}
+    el.value='';
+  };
+  rd.readAsText(f);
+}
 document.addEventListener('input',e=>{
   const el=e.target;
   if(el.dataset&&el.dataset.b&&el.tagName!=='SELECT'&&!el.dataset.rr)setPath(el.dataset.b,el.value);
@@ -2577,6 +2605,7 @@ document.addEventListener('keydown',e=>{
 document.addEventListener('change',e=>{
   const el=e.target;
   if(!document.body.contains(el))return;
+  if(el.id==='bkFile'){restoreBackup(el);return}
   if(el.id==='mrs'){const m=$('#mrm');if(m)m.style.display=el.value==='__m'?'':'none';return}
   if(!el.dataset||!el.dataset.b)return;
   if(el.dataset.b==='c.rider'&&el.value==='__m'){calc.riderManual=true;calc.rider='';render();return}
