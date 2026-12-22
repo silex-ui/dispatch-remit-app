@@ -968,6 +968,11 @@ function repairRemits(){
     const i=k.lastIndexOf('__'),r=k.slice(0,i),d=k.slice(i+2);
     if(!latest[r]||d>latest[r])latest[r]=d;
   });
+  Object.keys(S.riderDays).forEach(k=>{
+    const rec=S.riderDays[k];if(!rec||!rec.posted||rec.caAtPost!=null)return;
+    const i=k.lastIndexOf('__');
+    rec.caAtPost=caBalanceAt(k.slice(0,i),k.slice(i+2));changed=true;
+  });
   S.transactions.forEach(t=>{
     /* A rider's MOP note is about the mode of payment that was saved when they wrote it.
        Once the MOP has been changed (e.g. by the admin on another device, or before the
@@ -1389,6 +1394,10 @@ function remitTotals(list){
 function caBalanceAt(riderName,date){
   const rObj=S.settings.riders.find(r=>r.name===riderName);
   const cur=rObj?num(rObj.cashAdvance||0):0;
+  /* A posted day keeps the balance it was posted with — later deductions, edits or deletions
+     elsewhere can't change it. Unposting clears the snapshot; re-posting takes a fresh one. */
+  const _rd=getRiderDay(riderName,date);
+  if(_rd&&_rd.posted&&_rd.caAtPost!=null)return num(_rd.caAtPost);
   if(date>=today())return cur;
   const applied=S.ledger.filter(e=>e.rider===riderName&&e.type==='deduction'&&e.date>date).reduce((a,e)=>a+num(e.caApplied),0);
   const manual=(S.caLog||[]).filter(l=>l.rider===riderName&&l.date>date).reduce((a,l)=>a+num(l.delta),0);
@@ -2413,6 +2422,7 @@ function act(a,el,ev){
   case 'fundMode':ui.fundF.mode=el.dataset.m;break;
   case 'addFund':{const riderSel=me.role==='rider'?me.rider:ui.rem.rider;
     if(riderSel==='all'){ui.fundF.err='Pick a rider first.';break}
+    if(dayPosted(riderSel,ui.fundF.date)){ui.fundF.err='That day is already posted — unpost it first to add or change entries.';break}
     const mag=Math.abs(num(ui.fundF.amt)),note=ui.fundF.note.trim();
     if(!mag){ui.fundF.err='Enter a non-zero amount.';break}
     if(!note){ui.fundF.err='Add a note for this fund entry.';break}
@@ -2421,6 +2431,7 @@ function act(a,el,ev){
     persist();ui.fundF={date:ui.sumDate,amt:'',note:'',err:'',mode:'add'};toast(amt<0?'Fund subtracted':'Fund added');break;}
   case 'addDed':{const riderSel=me.role==='rider'?me.rider:ui.rem.rider;
     if(riderSel==='all'){ui.dedF.err='Pick a rider first.';break}
+    if(dayPosted(riderSel,ui.dedF.date)){ui.dedF.err='That day is already posted — unpost it first to add or change entries.';break}
     const amt=num(ui.dedF.amt);
     if(!(amt>0)){ui.dedF.err='Enter an amount greater than zero.';break}
     let caApplied=0;
@@ -2430,6 +2441,7 @@ function act(a,el,ev){
     persist();ui.dedF={date:ui.sumDate,amt:'',err:''};toast('Deduction added');break;}
   case 'addTip':{const riderSel=me.role==='rider'?me.rider:ui.rem.rider;
     if(riderSel==='all'){ui.tipF.err='Pick a rider first.';break}
+    if(dayPosted(riderSel,ui.tipF.date)){ui.tipF.err='That day is already posted — unpost it first to add or change entries.';break}
     const amt=num(ui.tipF.amt),note=ui.tipF.note.trim();
     if(!(amt>0)){ui.tipF.err='Enter an amount greater than zero.';break}
     if(!note){ui.tipF.err='Add a note for this tip.';break}
@@ -2437,6 +2449,7 @@ function act(a,el,ev){
     persist();ui.tipF={date:ui.sumDate,amt:'',note:'',err:''};toast('Tip added');break;}
   case 'delLedger':ui.modal={type:'confirm',title:'Delete this entry?',msg:'This removes it from the fund/deduction/tip totals.',yes:'delLedgerYes',id};break;
   case 'delLedgerYes':{const e=S.ledger.find(x=>x.id===id);
+    if(e&&dayPosted(e.rider,e.date)){closeModal();toast('That day is already posted — unpost it first to delete this entry.');break}
     if(e&&e.type==='deduction'&&e.caApplied>0){const rObj=S.settings.riders.find(r=>r.name===e.rider);if(rObj)rObj.cashAdvance=(rObj.cashAdvance||0)+e.caApplied}
     S.ledger=S.ledger.filter(x=>x.id!==id);persist();closeModal();toast('Entry deleted'+(e&&e.type==='deduction'&&e.caApplied>0?' — cash advance balance restored':''));break;}
   case 'saveInitBudget':{const rider=el.dataset.rider,date=ui.sumDate,key=rdKey(rider,date);
@@ -2458,6 +2471,7 @@ function act(a,el,ev){
     const rObj=S.settings.riders.find(r=>r.name===rider);if(!rObj)return;
     const target=num(f.amt);
     if(!f.date){f.err='Choose the date.';break}
+    if(dayPosted(rider,f.date)){f.err='That day is already posted, so its balance is locked. Unpost it first, correct the balance, then post it again.';break}
     if(f.amt===''||!(target>=0)){f.err='Enter the balance for that date (0 or more).';break}
     const was=caBalanceAt(rider,f.date),delta=target-was;
     if(delta===0){f.err='';ui.caAsOf={date:'',amt:'',err:''};toast('Already correct — no change');break}
@@ -2473,7 +2487,8 @@ function act(a,el,ev){
        knows exactly which transactions this post marked as remitted, and the
        5-day window knows when it started. */
     const posted={...prevRec,initialBudget:sum.initialBudget,posted:true,closingFund:sum.totalRiderFund,postedAt:Date.now(),remittedIds:remitList.map(t=>t.id)};
-    delete posted.closingFundWas;
+    delete posted.closingFundWas;delete posted.caAtPost;
+    posted.caAtPost=caBalanceAt(rider,date);
     S.riderDays[key]=posted;
     remitList.forEach(t=>{t.remitted=true});
     const nextKey=rdKey(rider,shiftDate(date,1));
@@ -2500,7 +2515,7 @@ function act(a,el,ev){
     const ids=new Set(Array.isArray(rec.remittedIds)?rec.remittedIds:dayTxns(rider,date).filter(effectiveConfirmed).map(t=>t.id));
     S.transactions.forEach(t=>{if(ids.has(t.id))t.remitted=false});
     const nr={...rec,posted:false,unpostedAt:Date.now(),closingFundWas:rec.closingFund};
-    delete nr.closingFund;delete nr.postedAt;delete nr.remittedIds;
+    delete nr.closingFund;delete nr.postedAt;delete nr.remittedIds;delete nr.caAtPost;
     S.riderDays[key]=nr;
     persist();closeModal();toast('Day unposted — its transactions are back in Bookings history for editing');break;}
   case 'syncNow':lastInteract=0;manualSync();return;
