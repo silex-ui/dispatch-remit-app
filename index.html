@@ -838,7 +838,7 @@ function tryTokenLogin(){
 }
 tryTokenLogin();
 const ui={pend:false,ongo:false,cash:false,bills:false,alarm:null,modal:null,showAll:false,hx:{},err:'',loginRole:'owner',loginRider:'',selTx:{},
-  sumDate:today(),ibF:null,caF:null,
+  sumDate:today(),ibF:null,caF:null,caAsOf:{date:'',amt:'',err:''},
   rem:{rider:'all',from:today(),to:today()},
   report:{from:today(),to:today()},
   bad:{date:today(),amount:'',reason:'',err:''},
@@ -1501,6 +1501,13 @@ function vLedgerCard(riderName){
   <div class="blk"><h4>Cash advance</h4><p class="hint">What the rider still owes from a cash advance. Each deduction you add above is automatically subtracted from this balance. It doesn't change the rider fund formula &mdash; it's tracked here only so the remaining balance stays visible.</p>
   ${rObj&&!ca?'<p class="hint">No outstanding cash advance.</p>':(rObj?'':'<p class="empty">Rider not found in Settings.</p>')}
   ${canEdit&&rObj?`<div class="grid2"><input type="number" inputmode="decimal" min="0" step="any" data-b="ui.caF" value="${esc(caVal)}"><button class="btn" data-a="saveCashAdvance" data-rider="${esc(riderName)}">Save</button></div>`:''}
+  ${me.role==='owner'&&rObj?`<div class="sub-blk" style="margin-top:10px"><strong>Correct the balance as of a past date</strong>
+  <p class="hint">Fixes a wrong balance on a specific day. The balance on that date becomes the amount you enter, and every later day (including today's balance) shifts by the same difference. Earlier days don't change. Nothing is deleted.</p>
+  <div class="grid2"><label class="f">As of date<input type="date" data-b="ui.caAsOf.date" value="${esc(ui.caAsOf.date)}"></label>
+  <label class="f">Balance on that date<input type="number" inputmode="decimal" min="0" step="any" data-b="ui.caAsOf.amt" value="${esc(ui.caAsOf.amt)}"></label></div>
+  ${ui.caAsOf.date&&ui.caAsOf.amt!==''?`<p class="hint">Currently shows ${peso(caBalanceAt(riderName,ui.caAsOf.date))} on ${fmtDate(ui.caAsOf.date)}.</p>`:''}
+  ${ui.caAsOf.err?`<p class="err" role="alert">${esc(ui.caAsOf.err)}</p>`:''}
+  <button class="btn orange" data-a="saveCaAsOf" data-rider="${esc(riderName)}">Correct balance</button></div>`:''}
   </div>
   </section>`;
 }
@@ -2447,6 +2454,17 @@ function act(a,el,ev){
     if(rObj){const was=num(rObj.cashAdvance||0),now=Math.max(0,num(ui.caF!=null?ui.caF:0));rObj.cashAdvance=now;
       if(now!==was)S.caLog.push({id:uid(),ts:Date.now(),rider,date:today(),delta:now-was})}
     ui.caF=null;persist();toast('Cash advance balance saved');break;}
+  case 'saveCaAsOf':{if(me.role!=='owner')return;const rider=el.dataset.rider,f=ui.caAsOf;
+    const rObj=S.settings.riders.find(r=>r.name===rider);if(!rObj)return;
+    const target=num(f.amt);
+    if(!f.date){f.err='Choose the date.';break}
+    if(f.amt===''||!(target>=0)){f.err='Enter the balance for that date (0 or more).';break}
+    const was=caBalanceAt(rider,f.date),delta=target-was;
+    if(delta===0){f.err='';ui.caAsOf={date:'',amt:'',err:''};toast('Already correct — no change');break}
+    if((rObj.cashAdvance||0)+delta<0){f.err='That would make today\'s balance negative. Check the amount or date.';break}
+    rObj.cashAdvance=num(rObj.cashAdvance||0)+delta;
+    S.caLog.push({id:uid(),ts:Date.now(),rider,date:f.date,delta});
+    ui.caAsOf={date:'',amt:'',err:''};persist();toast('Balance corrected: '+peso(was)+' → '+peso(target)+' on '+fmtDate(f.date));break;}
   case 'postDay':{if(me.role!=='owner')return;const rider=el.dataset.rider,date=ui.sumDate,key=rdKey(rider,date);
     const sum=daySummary(rider,date);
     const prevRec=S.riderDays[key]||{};
